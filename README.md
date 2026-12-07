@@ -31,19 +31,19 @@ Screenshots were captured from the real Omarchy plugin in English. Server detail
 Only the current RustClipSync protocol is supported; there is no protocol selector or SyncClipboard compatibility transport. HTTP endpoints use `/api/...`; update the server and clients together.
 
 
-This release requires **wire protocol 3** and **RustClipSync Server 3.0.0**; matching standalone Desktop is **0.5.0** and shared core is **0.4.0**. Mobile apps and Fcitx input methods are released separately; check their protocol support before upgrading a shared server. Older clients need server 2.0.0.
+Omaclipsync 0.4.2 uses **wire protocol 3** and bundles **RustClipSync Core 0.4.1**. Use **RustClipSync Server 3.0.1** for the corresponding reconnect and backfill fixes. Check protocol support on your other devices before upgrading a shared server.
 
 ## Clients for other platforms
 
-These clients synchronize UTF-8 text through the same self-hosted RustClipSync server. The following released versions support **Server 3.0.0 / protocol 3**:
+These **protocol 3** clients synchronize UTF-8 text through the same self-hosted RustClipSync server.
 
 | Platform | Client and download | Notes |
 | --- | --- | --- |
-| Omarchy Quattro, x86_64 | [Omaclipsync 0.4.1](https://github.com/Infinifar/omaclipsync/releases/tag/v0.4.1) | Bar plugin; requires Wayland data-control support. |
-| Windows 11, x64 | [RustClipSync Desktop 0.5.0](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.0) | WinUI 3 interface; Windows installer is currently unsigned. |
-| Linux, x86_64 | [RustClipSync Desktop 0.5.0](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.0) | Packages for Debian 12, Ubuntu 24.04, Fedora 43 and Arch. Supports X11 and Wayland with data-control; GNOME Wayland without that protocol is unsupported. |
-| Android 12+, ARM64 / x86_64 | [RustClipSync Mobile 0.2.0](https://github.com/Infinifar/rustclipsync-mobile/releases/tag/v0.2.0) | Standalone app; no keyboard replacement required. |
-| Android, ARM64 | [Fcitx5 RustClipSync Keyboard 0.1.5](https://github.com/Infinifar/fcitx5-android-bibi-keyboard/releases/tag/0.1.5) | Synchronization built into this input-method fork. Upstream Fcitx5 builds do not include this module. |
+| Omarchy Quattro, x86_64 | [Omaclipsync 0.4.2](https://github.com/Infinifar/omaclipsync/releases/tag/v0.4.2) | Bar plugin with an OmaPlug settings entry. Requires Wayland data-control support. |
+| Windows 11, x64 | [RustClipSync Desktop 0.5.3](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.3) | WinUI 3 interface with an unsigned installer. |
+| Linux, x86_64 | [RustClipSync Desktop 0.5.3](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.3) | Packages for Debian 12, Ubuntu 24.04, Fedora 43 and Arch. Supports X11 and Wayland compositors that provide data-control. |
+| Android 12+, ARM64 / x86_64 | [RustClipSync Mobile 0.2.2](https://github.com/Infinifar/rustclipsync-mobile/releases/tag/v0.2.2) | Standalone app. |
+| Android, ARM64 | [Fcitx5 RustClipSync Keyboard 0.1.6](https://github.com/Infinifar/fcitx5-android-bibi-keyboard/releases/tag/0.1.6) | Synchronization is built into this input-method fork. |
 | iPhone / iPad | [RustClipSync Mobile project](https://github.com/Infinifar/rustclipsync-mobile) | Swift/SwiftUI client in development; no iOS release is available yet. |
 
 Configure each device with the same HTTPS server base URL and account. Enter the base URL without appending `/api`; the clients construct API paths themselves. These projects do not currently provide a macOS client release.
@@ -56,7 +56,7 @@ The standalone Android app sends manually in the foreground. Automatic receiving
 
 - **Real-time receive and event-driven push**: local copies use Wayland data-control events. HTTPS long polling signals remote changes, after which the client retrieves the latest value.
 - **Automatic recovery**: when the real-time connection is unavailable, the client falls back to polling every 60 seconds by default, configurable from 30 to 300 seconds. Reconnection uses backoff and checks the latest state immediately after reconnecting.
-- **Desktop integration**: bar status and controls for push, receive, and pause, with live English and Chinese translations.
+- **Desktop integration** includes settings access from OmaPlug or the bar, sync status, and push, receive and pause controls. An optional desktop launcher and notification icon follow Omarchy's icon set.
 - **Sync direction**: choose push only, receive only, or two-way automatic sync (the default) in the main panel. Manual actions obey the chosen direction; pause blocks both sending and receiving.
 - **Optional local history**: off by default; browse, copy, paste, and favorite up to five entries. Favorites stay at the top and survive clearing ordinary history. Enabled history is stored as plaintext; system clipboard history can be used instead.
 - **Sync notifications**: enabled by default and configurable in Settings. Successful pushes and receives show a notification without revealing clipboard text; unchanged and failed operations do not.
@@ -87,14 +87,13 @@ If a loop occurs, pause synchronization on the affected clients, disable the ove
 
 **Dependencies**: an available Secret Service keyring and `secret-tool`; Omarchy's notification service and `omarchy notification send` for notifications; native Wayland data-control watching for synchronization; `wtype` for automatic pasting from history. Git installation also requires Git and a trusted HTTPS server.
 
-For the Omaclipsync icon to remain visible in notification history, install the bundled icon into the user icon theme after installing the plugin:
+To add an Omaclipsync settings launcher and enable themed icons for the launcher and notifications, run this from the plugin directory after installing the plugin:
 
 ```sh
-install -Dm644 "$HOME/.config/omarchy/plugins/io.github.infinifar.omaclipsync/assets/omaclipsync-icon.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/io.github.infinifar.omaclipsync.svg"
-gtk-update-icon-cache -ft "$HOME/.local/share/icons/hicolor"
+./scripts/install-desktop-integration.sh
 ```
 
-Live notifications also supply the bundled icon directly. Remove the installed icon file when uninstalling if it is no longer needed. `gtk-update-icon-cache` is provided by GTK; a desktop session may need to reload its icon theme after installation.
+Papercraft and Arcade draw the icon in the active Omarchy theme's colors. Original uses the bundled logo. To draw it in a custom set, use the icon name `io.github.infinifar.omaclipsync`. The installer preserves custom icons and moves the SVG installed by the earlier instructions to a backup so Omarchy can manage that icon name.
 
 Plugins run as unsandboxed code with your user's permissions inside Omarchy shell. Review the source and bundled x86_64 binaries before installing and enabling.
 
@@ -145,7 +144,7 @@ If a pause or direction change is saved but encrypted-state cleanup fails, the s
 
 ## Setup and use
 
-1. Open Omaclipsync in the bar, choose **Settings**, and save the server HTTPS URL, username, and password. Include the deployment's URL path prefix if one is configured.
+1. In OmaPlug, find the enabled Omaclipsync entry and click **OPEN** to open Settings. You can also click the Omaclipsync bar icon and choose **Settings**. Save the server HTTPS URL, username, and password. Include the deployment's URL path prefix if one is configured.
 2. The password is stored in the user's Secret Service keyring, not in the configuration file. Leaving the password blank keeps the existing password for that account; unlock the keyring if needed.
 3. Initial pairing starts at the current server revision without overwriting the local clipboard; the selection present at startup is not uploaded. Offline synchronization catches up to the latest value. Conflicting pending local text is preserved; explicitly use **Push** to choose the current local clipboard. **Receive** and **Pause** are also available.
 4. Enable local history and filters if desired. Selecting a history entry changes the system clipboard and may push it to the server when synchronization is enabled. Paste sends Shift+Insert to the application active before opening history; if that window is unavailable, the item is copied and a notification is shown.
@@ -182,13 +181,13 @@ o.bind("SUPER + ALT + C", "Cycle Omaclipsync direction", "omarchy shell io.githu
 
 The shortcut cycles push only → receive only → two-way and shows the saved direction in Omarchy's bottom-center OSD. If automatic sync is paused, the OSD also says so. The plugin does not install or change keybindings.
 
-**Show bar icon** is enabled by default in Settings. Turning it off hides the icon while the service continues to run. Configure a history shortcut before hiding the icon so you can open history and return to Settings to show it again. Keep the Omaclipsync widget in the bar layout: removing it or disabling the plugin is different from hiding its icon and may make the panel unavailable.
+**Show bar icon** is enabled by default when the widget is in the bar layout. Turning it off hides the icon while the service continues to run. Use **OPEN** in OmaPlug to show the icon again. With the widget removed from the bar layout, OmaPlug can still open Settings for the enabled plugin, and the icon toggle is hidden.
 
-You can also open the main panel directly and re-enable **Show bar icon** in Settings:
+You can also open the main panel or Settings directly:
 
 ```sh
 omarchy shell io.github.infinifar.omaclipsync open
-# Alternatively:
+# Open Settings directly:
 omarchy shell shell summon io.github.infinifar.omaclipsync '{}'
 ```
 

@@ -42,7 +42,7 @@ cp -R "$root/third-party-licenses" "$stage/third-party-licenses"
 cp -R "$root/i18n" "$stage/i18n"
 cp -R "$root/core/src" "$root/core/tests" "$root/core/Cargo.toml" "$root/core/Cargo.lock" "$stage/core/"
 cp -R "$root/core/vendor" "$stage/core/vendor"
-cp "$root/scripts/package.sh" "$root/scripts/qmllint.sh" "$root/scripts/reproducible-build.sh" "$stage/scripts/"
+cp "$root/scripts/package.sh" "$root/scripts/qmllint.sh" "$root/scripts/reproducible-build.sh" "$root/scripts/install-desktop-integration.sh" "$stage/scripts/"
 cp "$root/tests/settings.test.js" "$root/tests/settings.gjs" "$root/tests/inbox.test.js" "$root/tests/service.test.js" "$stage/tests/"
 if [[ ${1:-} == --use-verified ]]; then
   cp "$root/dist/BUILD-EVIDENCE.txt" "$stage/"

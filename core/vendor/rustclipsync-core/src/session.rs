@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     adapters::{Clipboard, ClipboardError, Direction, HistorySink, StateStore},
-    client::Client,
+    client::{Client, RemoteState},
     control::Policy,
     direction::{DirectionErrorCode, SyncDirection},
     state::{self, Ack, InboxItem, LocalCopy, Persisted, State},
@@ -31,6 +31,13 @@ pub enum SyncError {
     Conflict,
     Expired,
     Epoch,
+}
+
+impl SyncError {
+    /// Whether the remote operation can be retried with the current selection.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Remote(error) if error.is_retryable())
+    }
 }
 
 impl std::fmt::Display for SyncError {
@@ -105,6 +112,7 @@ pub struct Session<C, S, H, R = Client> {
     sensitive_inbox: bool,
     sync_policy: Option<Policy>,
     observed_revision: u64,
+    upload_base: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -150,8 +158,7 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             persisted.state.recover_ambiguous_apply();
             storage.save(&state::seal(&key, &persisted)?)?;
         }
-        let needs_pending_check =
-            persisted.state.pending.is_some() && !persisted.state.resolving_conflict;
+        let needs_pending_check = persisted.state.has_upload_to_validate();
         let observed_revision = persisted.state.cursor;
         Ok(Self {
             remote,
@@ -169,6 +176,7 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             sensitive_inbox: false,
             sync_policy: None,
             observed_revision,
+            upload_base: observed_revision,
         })
     }
 
@@ -286,6 +294,8 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             }
             self.persisted.state.epoch = registered.epoch;
             self.persisted.state.cursor = registered.ack_revision;
+            self.observed_revision = registered.ack_revision;
+            self.upload_base = registered.ack_revision;
             if let Some(pending) = self.persisted.state.pending.as_mut() {
                 pending.base_revision = registered.ack_revision;
             }
@@ -297,8 +307,12 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             return Ok(());
         }
         let remote = self.remote.state(&self.persisted)?;
+        self.observe(&remote)
+    }
+
+    fn observe(&mut self, remote: &RemoteState) -> Result<(), SyncError> {
         if remote.epoch != self.persisted.state.epoch
-            || remote.revision < self.persisted.state.cursor
+            || remote.revision < self.persisted.state.cursor.max(self.observed_revision)
         {
             return Err(SyncError::Epoch);
         }
@@ -307,12 +321,13 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             self.persisted.state.cursor = remote.ack_revision;
             self.save()?;
         }
-        if remote.message().is_none() && remote.revision > self.persisted.state.cursor {
-            // No authorized delivery exists at this revision. Advance observation,
-            // never rebase a copy already queued before this observation.
-            self.persisted.state.cursor = remote.revision;
-            self.save()?;
-        }
+        // Empty metadata gives a new copy a conflict base, but it never consumes
+        // a delivery that might become visible after this observation.
+        self.upload_base = if remote.message().is_none() {
+            remote.revision
+        } else {
+            self.persisted.state.cursor
+        };
         Ok(())
     }
 
@@ -352,12 +367,16 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
         if (sensitive && !self.allow_sensitive) || !self.filter.allows(text, false) {
             return self.record_clear().map(|_| Outcome::Filtered);
         }
-        self.persisted.state.local_copy(LocalCopy {
-            id: state::random_uuid()?,
-            text: text.to_owned(),
-            created_at: unix_time(),
-            sensitive,
-        });
+        let base = self.upload_base.max(self.persisted.state.cursor);
+        self.persisted.state.local_copy_at(
+            LocalCopy {
+                id: state::random_uuid()?,
+                text: text.to_owned(),
+                created_at: unix_time(),
+                sensitive,
+            },
+            base,
+        );
         self.save()?;
         Ok(Outcome::Current)
     }
@@ -373,6 +392,13 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
         self.persisted.state.pending.is_some()
             || self.persisted.state.ack.is_some()
             || self.persisted.state.resolving_conflict
+    }
+
+    /// Require a new clipboard snapshot before attempting a queued upload.
+    /// Call after losing the platform listener. The durable transaction remains
+    /// intact until the clipboard can be read and compared to its queued text.
+    pub fn require_clipboard_confirmation(&mut self) {
+        self.needs_pending_check |= self.persisted.state.has_upload_to_validate();
     }
 
     /// Whether an attempted outbox predates a server revision seen by `check`.
@@ -436,12 +462,9 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             self.save()?;
         }
         let current = self.remote.state(&self.persisted)?;
-        if current.epoch != self.persisted.state.epoch
-            || current.revision < self.persisted.state.cursor
-        {
-            return Err(SyncError::Epoch);
-        }
+        self.observe(&current)?;
         if let Some(message) = current.message() {
+            self.persisted.state.cursor = self.persisted.state.cursor.max(message.revision);
             self.persisted.state.ack = Some(Ack {
                 id: message.id,
                 revision: message.revision,
@@ -453,7 +476,6 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
                 .into(),
             });
         }
-        self.persisted.state.cursor = current.revision;
         self.persisted.state.resolving_conflict = false;
         self.save()?;
         self.flush(observed)?;
@@ -480,6 +502,8 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
         self.remote.revoke_sync_direction(&self.persisted)?;
         self.persisted.token = state::random_token()?;
         self.persisted.state = State::new(String::new(), state::random_uuid()?, 0);
+        self.observed_revision = 0;
+        self.upload_base = 0;
         self.persisted.paired = false;
         self.persisted.inbox = None;
         self.needs_pending_check = false;
@@ -525,9 +549,7 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             }
         }
         let remote = self.remote.state(&self.persisted)?;
-        if remote.epoch != self.persisted.state.epoch {
-            return Err(SyncError::Epoch);
-        }
+        self.observe(&remote)?;
         if self.generation.load(Ordering::SeqCst) != observed
             || self
                 .clipboard
@@ -553,15 +575,21 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
         let mut next = State::new(
             self.persisted.state.epoch.clone(),
             self.persisted.state.device_id.clone(),
-            remote.revision,
+            self.persisted
+                .state
+                .cursor
+                .max(ack.as_ref().map_or(0, |ack| ack.revision)),
         );
         next.ack = ack;
-        next.local_copy(LocalCopy {
-            id: state::random_uuid()?,
-            text,
-            created_at: unix_time(),
-            sensitive,
-        });
+        next.local_copy_at(
+            LocalCopy {
+                id: state::random_uuid()?,
+                text,
+                created_at: unix_time(),
+                sensitive,
+            },
+            remote.revision,
+        );
         self.persisted.state = next;
         self.save()?;
         self.flush(observed)
@@ -616,12 +644,6 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
         let Some(pending) = self.persisted.state.pending.clone() else {
             return Ok(Outcome::Current);
         };
-        let now = unix_time();
-        if now.saturating_sub(pending.copy.created_at) > MAX_RETRY_SECS
-            || now.saturating_add(MAX_CLOCK_SKEW_SECS) < pending.copy.created_at
-        {
-            return Err(SyncError::Expired);
-        }
         if self.persisted.state.queued.is_some() || self.persisted.state.discard_pending {
             match self.remote.cancel(&self.persisted, &pending) {
                 Ok(Some(revision)) => self
@@ -643,13 +665,22 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
         if !self.can_push() {
             return Ok(Outcome::Paused);
         }
+        let now = unix_time();
+        if now.saturating_sub(pending.copy.created_at) > MAX_RETRY_SECS
+            || now.saturating_add(MAX_CLOCK_SKEW_SECS) < pending.copy.created_at
+        {
+            return Err(SyncError::Expired);
+        }
         let request = self.persisted.state.attempt().map_err(invalid_state)?;
         self.save()?;
         if self.generation.load(Ordering::SeqCst) != observed {
             return Ok(Outcome::Skipped);
         }
-        let revision = match self.remote.send(&self.persisted, &request) {
-            Ok(revision) => revision,
+        let revision = match self.remote.send_if_current(&self.persisted, &request, &|| {
+            self.generation.load(Ordering::SeqCst) == observed
+        }) {
+            Ok(Some(revision)) => revision,
+            Ok(None) => return Ok(Outcome::Skipped),
             Err(Error::Status(409)) => return Err(SyncError::Conflict),
             Err(err) => return Err(err.into()),
         };
@@ -762,20 +793,8 @@ impl<C: Clipboard, S: StateStore, H: HistorySink, R: Transport> Session<C, S, H,
             self.receive_snapshot().map_err(SyncError::Clipboard)?
         };
         let remote = self.remote.state(&self.persisted)?;
-        if remote.epoch != self.persisted.state.epoch
-            || remote.revision < self.persisted.state.cursor
-        {
-            return Err(SyncError::Epoch);
-        }
-        if remote.ack_revision > self.persisted.state.cursor {
-            self.persisted.state.cursor = remote.ack_revision;
-            self.save()?;
-        }
+        self.observe(&remote)?;
         let Some(message) = remote.message() else {
-            if remote.revision > self.persisted.state.cursor {
-                self.persisted.state.cursor = remote.revision;
-                self.save()?;
-            }
             return Ok(Outcome::Current);
         };
         if message.revision <= self.persisted.state.cursor {

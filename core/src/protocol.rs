@@ -86,15 +86,17 @@ struct Event<'a> {
     data: &'a Value,
 }
 fn write_json(writer: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
-    let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+    let mut bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
     if bytes.len() > MAX_RESPONSE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "response too large",
         ));
     }
+    // Stdout's write_all holds its lock for the whole line. The IPC reader
+    // can answer hello while the application is blocked on the network.
+    bytes.push(b'\n');
     writer.write_all(&bytes)?;
-    writer.write_all(b"\n")?;
     writer.flush()
 }
 pub fn reply(

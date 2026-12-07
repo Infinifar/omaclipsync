@@ -95,11 +95,19 @@ impl State {
     }
 
     pub fn local_copy(&mut self, value: LocalCopy) {
+        self.local_copy_at(value, self.cursor);
+    }
+
+    pub(crate) fn has_upload_to_validate(&self) -> bool {
+        self.pending.is_some() && !self.discard_pending && !self.resolving_conflict
+    }
+
+    pub(crate) fn local_copy_at(&mut self, value: LocalCopy, base_revision: u64) {
         match self.pending.as_mut() {
             None => {
                 self.pending = Some(Outbox {
                     copy: value,
-                    base_revision: self.cursor,
+                    base_revision,
                     attempted: false,
                 })
             }
@@ -107,7 +115,7 @@ impl State {
                 // This is a genuinely new copy created after the latest observed
                 // server revision, not a retry/rebase of the previous copy.
                 p.copy = value;
-                p.base_revision = self.cursor;
+                p.base_revision = base_revision;
             }
             Some(_) => {
                 self.queued = Some(value);

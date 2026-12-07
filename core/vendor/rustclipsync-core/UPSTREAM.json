@@ -1,22 +1,22 @@
 {
   "source": "rustclipsync-core",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "extracted_from": "Infinifar/omaclipsync@a8c330136886ad547dfadf386bb66901b3bbc45c",
   "files": {
-    "Cargo.toml": "9dd4181b02f4aad95c9b33bfe6e02aa3afc57b84ef80bbe368f8cd17930247e0",
+    "Cargo.toml": "a5356bbd8b1007c5943e4b55b3fc9f2d665fbb63b3d027ac2504041ab10cd33b",
     "LICENSE": "e2a1c93da3bd7ecef573b225d7f159213fc89440b22487d1930b4c58a99bf84c",
-    "README.md": "3e393c86822af43c8b44cd1b31db6d015fa7571078cabdd30d36fd0cf39d9ea7",
+    "README.md": "9e194d1848a122d7330c323ace50ebc185d5f047d9ddda6f5b2e1d726b464e71",
     "VALIDATION.md": "e6202977cc4cb2e8e020513b30ca1ffd54bab8010513f328044f6e57c9d43efc",
     "src/adapters.rs": "4c87eba6a900c9a9b2ab503190d9a4542d470bb3f1ddac951126c1f94315174f",
-    "src/client.rs": "e86644fe1b02a96fc513f0010b615a6dd6e0c5806ddfbaedd1979d09967ab426",
-    "src/control.rs": "392ec6a87d6495549e75ad98a4927fb6ff5d4c204ca692ac5fe25ec73ab2d769",
+    "src/client.rs": "3b4a394a9b575b8fff472a0edd1415b41807d584e60bb2ece73b8a91e84dfb58",
+    "src/control.rs": "342f34cf661aee9807c52f9cc36d9706db1986342e1e45235e9460c65d8cee5b",
     "src/direction.rs": "c7fc33e31b926a739c5c9dfe3fbd9a5e022a6387822287234370b54964efd60e",
-    "src/error.rs": "43f77948b64dce26b648d504db731418624f7cfea395779baddf8d81ee602c6d",
+    "src/error.rs": "240b580d8f9888f1b6539a0ef4c263c4e39e523fd523e96429183281045bc8a4",
     "src/filter.rs": "10444993546bc3164f2a103e7e4198b873c1363e7b19aba92aac518d531b7a16",
     "src/lib.rs": "5ae509b679a39d3330e22617fe671927f35b7ca62926247aac1b1f1e85a4c4ed",
-    "src/session.rs": "6a0fc4a4a350783dc8853653ff5371d534ca17a16c59c79fd616b9542bf67855",
-    "src/state.rs": "4b8f616b559a9bbbb0fceb5b78193254b33a0d6ee8ba5c9cd6e69641354db767",
-    "src/transport.rs": "bb14467a2df787850c4ea73efe431296f6c314fd233a0a70a0af369e23064807",
-    "src/worker.rs": "773e0d90ddb3b227aeb647c548cdb1dc3a8b3bbe68586c2d1ce90c6862ebc249"
+    "src/session.rs": "b1be80aca79926fa858e45cee044bdb29abe13818b2510dbd64fb964f2e97e5e",
+    "src/state.rs": "635e74796b92d36c5499de28803e90aafee11d050d6ed7af9eadb63b3c9c7bd6",
+    "src/transport.rs": "300178fc2f75f1d41e1d625b3ec952e4041f744981bc103baa16d4be26b8d801",
+    "src/worker.rs": "7420988685402c2316f101f9f1f6923e9f14809aa543c0087a6331660dec7fbe"
   }
 }

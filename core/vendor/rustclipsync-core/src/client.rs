@@ -12,7 +12,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use url::Url;
 
 use crate::{
-    control::Control,
+    control::{Authority, Control},
     direction::{
         DirectionErrorCode, SyncDirection, SyncDirectionError, SyncDirectionStatus,
         MAX_DIRECTION_VERSION, PROTOCOL_VERSION,
@@ -170,16 +170,17 @@ impl Client {
         &self,
         request: RequestBuilder,
         session: &Persisted,
-    ) -> Result<(RequestBuilder, String), Error> {
-        let id = self
+        refresh: bool,
+    ) -> Result<(RequestBuilder, Authority), Error> {
+        let authority = self
             .control
             .lock()
             .map_err(|_| Error::InvalidProfile)?
-            .ensure(self, session, false)?;
+            .authorize(self, session, refresh)?;
         Ok((
             self.raw_bearer(request, session)
-                .header("x-rcs-sync-session", &id),
-            id,
+                .header("x-rcs-sync-session", &authority.session_id),
+            authority,
         ))
     }
     pub(crate) fn perform(request: RequestBuilder) -> Result<Response, Error> {
@@ -223,19 +224,17 @@ impl Client {
             _ => Err(unexpected_response()),
         }
     }
-    fn perform_data(
+    fn perform_data<T>(
         &self,
         request: RequestBuilder,
-        request_session: &str,
-    ) -> Result<Response, Error> {
-        let result = Self::perform(request);
-        if let Err(error) = &result {
-            if let Ok(mut control) = self.control.lock() {
-                // An old in-flight poll must not fence or reset a newer session.
-                control.data_error(request_session, error);
-            }
-        }
-        result
+        authority: &Authority,
+        decode: impl FnOnce(Response) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let result = Self::perform(request).and_then(decode);
+        self.control
+            .lock()
+            .map_err(|_| Error::InvalidProfile)?
+            .finish_request(authority, result)
     }
     pub(crate) fn direction_url(&self, s: &Persisted) -> Result<Url, Error> {
         if !valid_uuid(&s.state.device_id) {
@@ -331,59 +330,72 @@ impl Client {
     }
 
     pub fn state(&self, session: &Persisted) -> Result<RemoteState, Error> {
-        let (request, sid) = self.bearer(self.http.get(self.url("api/state")?), session)?;
-        Self::json::<RemoteState>(self.perform_data(request, &sid)?)?.validate()
+        let (request, authority) =
+            self.bearer(self.http.get(self.url("api/state")?), session, false)?;
+        self.perform_data(request, &authority, |response| {
+            Self::json::<RemoteState>(response)?.validate()
+        })
     }
 
     pub fn changes(&self, session: &Persisted) -> Result<Option<RemoteState>, Error> {
         if !valid_uuid(&session.state.epoch) {
             return Err(Error::InvalidProfile);
         }
-        self.control
-            .lock()
-            .map_err(|_| Error::InvalidProfile)?
-            .ensure(self, session, true)?;
-        let (request, sid) = self.bearer(self.http.get(self.url("api/changes")?), session)?;
+        let (request, authority) =
+            self.bearer(self.http.get(self.url("api/changes")?), session, true)?;
         let request = request
             .query(&[
                 ("epoch", session.state.epoch.as_str()),
                 ("after", &session.state.cursor.to_string()),
             ])
             .timeout(Duration::from_secs(30));
-        let response = self.perform_data(request, &sid)?;
-        if response.status().as_u16() == 204 {
-            return Ok(None);
-        }
-        Ok(Some(Self::json::<RemoteState>(response)?.validate()?))
+        self.perform_data(request, &authority, |response| {
+            if response.status().as_u16() == 204 {
+                Ok(None)
+            } else {
+                Ok(Some(Self::json::<RemoteState>(response)?.validate()?))
+            }
+        })
     }
 
     pub fn content(&self, session: &Persisted, message: &Message) -> Result<String, Error> {
         if !valid_uuid(&message.id) {
             return Err(Error::InvalidProfile);
         }
-        let (request, sid) = self.bearer(
+        let (request, authority) = self.bearer(
             self.http
                 .get(self.url(&format!("api/messages/{}/content", message.id))?),
             session,
+            false,
         )?;
-        String::from_utf8(Self::bytes(
-            self.perform_data(request, &sid)?,
-            MAX_TEXT_BYTES as u64,
-        )?)
-        .map_err(|_| Error::InvalidProfile)
+        self.perform_data(request, &authority, |response| {
+            String::from_utf8(Self::bytes(response, MAX_TEXT_BYTES as u64)?)
+                .map_err(|_| Error::InvalidProfile)
+        })
     }
 
     pub fn send(&self, session: &Persisted, outbox: &Outbox) -> Result<u64, Error> {
+        self.send_if_current(session, outbox, &|| true)?
+            .ok_or(Error::SessionSuperseded)
+    }
+
+    pub(crate) fn send_if_current(
+        &self,
+        session: &Persisted,
+        outbox: &Outbox,
+        still_current: &dyn Fn() -> bool,
+    ) -> Result<Option<u64>, Error> {
         if !valid_uuid(&outbox.copy.id) || !valid_uuid(&session.state.epoch) {
             return Err(Error::InvalidProfile);
         }
         if outbox.copy.text.len() > MAX_TEXT_BYTES {
             return Err(Error::TooLarge);
         }
-        let (request, sid) = self.bearer(
+        let (request, authority) = self.bearer(
             self.http
                 .put(self.url(&format!("api/messages/{}", outbox.copy.id))?),
             session,
+            false,
         )?;
         let request = request
             .header("x-rcs-epoch", &session.state.epoch)
@@ -394,14 +406,17 @@ impl Client {
             )
             .header(reqwest::header::CONTENT_TYPE, "text/plain; charset=utf-8")
             .body(outbox.copy.text.clone());
-        let response: Commit = Self::json(self.perform_data(request, &sid)?)?;
+        if !still_current() {
+            return Ok(None);
+        }
+        let response: Commit = self.perform_data(request, &authority, Self::json)?;
         if response.epoch != session.state.epoch
             || response.message_id != outbox.copy.id
             || response.revision <= outbox.base_revision
         {
             return Err(Error::InvalidProfile);
         }
-        Ok(response.revision)
+        Ok(Some(response.revision))
     }
 
     /// None means cancelled; Some is the revision already committed.
@@ -431,14 +446,15 @@ impl Client {
         {
             return Err(Error::InvalidProfile);
         }
-        let (request, sid) = self.bearer(self.http.post(self.url("api/ack")?), session)?;
+        let (request, authority) =
+            self.bearer(self.http.post(self.url("api/ack")?), session, false)?;
         let request = request.json(&Acknowledge {
             epoch: &session.state.epoch,
             revision: ack.revision,
             message_id: &ack.id,
             result: &ack.result,
         });
-        let response: Acknowledged = Self::json(self.perform_data(request, &sid)?)?;
+        let response: Acknowledged = self.perform_data(request, &authority, Self::json)?;
         if response.ack_revision < ack.revision {
             return Err(Error::InvalidProfile);
         }

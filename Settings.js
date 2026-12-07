@@ -51,4 +51,14 @@ function inlineSame(settings, entry) {
     if (JSON.stringify(current[keys[i]]) !== JSON.stringify(entry[keys[i]])) return false
   return true
 }
-if (typeof module !== "undefined") module.exports = {snapshot: snapshot, changed: changed, merge: merge, values: values, inlineEntry: inlineEntry, inlineSame: inlineSame}
+// OmaPlug opens the standalone panel with an empty payload. The service IPC
+// passes an explicit view for existing main-panel and history shortcuts.
+function panelView(payloadJson) {
+  try {
+    var payload = JSON.parse(payloadJson)
+    if (payload && (payload.view === "main" || payload.view === "history")) return payload.view
+  } catch (e) {}
+  return "settings"
+}
+
+if (typeof module !== "undefined") module.exports = {snapshot: snapshot, changed: changed, merge: merge, values: values, inlineEntry: inlineEntry, inlineSame: inlineSame, panelView: panelView}

@@ -1,6 +1,6 @@
 # Third-party licenses
 
-Shared client engine: rustclipsync-core 0.3.0 (MIT), derived from Infinifar/omaclipsync. The generated source snapshot includes its [license](core/vendor/rustclipsync-core/LICENSE) and [provenance and checksums](core/vendor/rustclipsync-core/UPSTREAM.json).
+The shared client engine is RustClipSync Core 0.4.1 (MIT). The generated source snapshot includes its license and file checksums. [Source commit](https://github.com/Infinifar/rustclipsync-core/commit/d5632141e0372b9654598661590f79ca9663f2fa) · [License](core/vendor/rustclipsync-core/LICENSE) · [Snapshot manifest](core/vendor/rustclipsync-core/UPSTREAM.json)
 
 The bundled Linux x86_64 binaries include dependencies from the locked Cargo graph.
 The following lists the normal and build dependencies and the license/notice files

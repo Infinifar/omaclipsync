@@ -1,12 +1,15 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
+import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
 import "Inbox.js" as Inbox
+import "Settings.js" as Settings
 
 Ui.Panel {
   id: root
@@ -16,6 +19,9 @@ Ui.Panel {
   property var anchorItem: null
   property var hostWidget: null
   property var service: null
+  property var shell: null
+  property var standaloneScreen: null
+  property bool settingsRequested: false
   property bool editing: false
   property bool historyMode: false
   property bool repairConfirm: false
@@ -25,7 +31,7 @@ Ui.Panel {
   property bool pasteAfterCopy: false
   property var pasteTarget: null
   property var pendingConfig: null
-  property bool pendingShowIcon: true
+  property var pendingShowIcon
   property int settingsRequestId: 0
   property int passwordRequestId: 0
   property int testRequestId: 0
@@ -44,10 +50,17 @@ Ui.Panel {
   readonly property int historyActionIndex: inboxId ? 9 : 6
   property int actionIndex: 0
   onInboxIdChanged: { hideInbox(); if (!historyMode) actionIndex = 0 }
-  onOpenedChanged: { if (!opened) hideInbox() }
+  onOpenedChanged: {
+    if (opened) return
+    hideInbox()
+    Qt.callLater(releaseDismissedPanel)
+  }
+  onCopyRequestIdChanged: if (!copyRequestId && shell && !opened) Qt.callLater(releaseDismissedPanel)
+  onSettingsRequestIdChanged: if (!settingsRequestId && shell && !opened) Qt.callLater(releaseDismissedPanel)
+  onPasswordRequestIdChanged: if (!passwordRequestId && shell && !opened) Qt.callLater(releaseDismissedPanel)
   onEditingChanged: { if (editing) hideInbox() }
   onHistoryModeChanged: { if (historyMode) hideInbox() }
-  onServiceChanged: hideInbox()
+  onServiceChanged: { hideInbox(); openRequestedSettings() }
 
   function hideInbox() {
     inboxReadRequestId = 0
@@ -83,11 +96,39 @@ Ui.Panel {
   readonly property bool syncEnabled: service && service.status ? service.status.enabled === true : false
   readonly property string syncDirection: service && service.config.sync ? String(service.config.sync.direction || "both") : "both"
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
-  function open() {
+  function open(payloadJson) {
+    if (shell) {
+      if (!opened) {
+        let monitor = Hyprland.focusedMonitor
+        standaloneScreen = monitor ? Quickshell.screens.find(screen => screen.name === monitor.name) || null : null
+      }
+      let view = Settings.panelView(payloadJson)
+      settingsRequested = view === "settings"
+      if (view === "history") showHistory()
+    }
     if (service) { service.request("get_config"); service.reloadHistory() }
     controller.show()
+    openRequestedSettings()
   }
-  function close() { editing = false; historyMode = false; repairConfirm = false; actionIndex = 0; pendingPassword = ""; formError = ""; favoriteError = ""; controller.hide() }
+  function close() {
+    settingsRequested = false
+    editing = false; historyMode = false; repairConfirm = false; actionIndex = 0; pendingPassword = ""; formError = ""; favoriteError = ""
+    controller.hide()
+  }
+  function releaseDismissedPanel() {
+    // Shell hide unloads the standalone panel, so let a pending save or
+    // history paste finish after the popup releases keyboard focus.
+    if (shell && !opened && !settingsRequestId && !passwordRequestId &&
+        !copyRequestId && !pasteTimer.running && !pasteProcess.running) shell.hide(moduleName)
+  }
+  function openRequestedSettings() {
+    if (!opened || !settingsRequested || !service || !service.ready || !service.configReady) return
+    settingsRequested = false
+    if (editing) return
+    historyMode = false
+    actionIndex = 0
+    startEditing()
+  }
   function toggle() { if (opened) close(); else open() }
   function showHistory() { pasteTarget = ToplevelManager.activeToplevel; historyMode = true; editing = false; actionIndex = 0; if (service) service.reloadHistory(0) }
   function pasteUnavailable() { if (service) service.notify(strings.t("paste_unavailable")) }
@@ -114,7 +155,7 @@ Ui.Panel {
     if (service && service.status && service.status.clipboardError === true) return strings.t("clipboard_error")
     if (syncState === "connected" && service && service.status.transport === "realtime") return strings.t("connected_realtime")
     if (syncState === "connected" && service && service.status.transport === "polling") return strings.t("connected_fallback")
-    var valid = ["connected", "connecting", "offline", "credentials", "needs_config", "config_error", "paused", "clipboard_error", "daemon_stopped", "starting", "conflict", "expired", "re_pair", "storage_error", "protocol_unsupported", "direction_unconfirmed", "revocation_unconfirmed", "direction_superseded", "direction_blocked"]
+    var valid = ["connected", "connecting", "offline", "credentials", "needs_config", "config_error", "paused", "clipboard_error", "daemon_stopped", "daemon_incompatible", "starting", "conflict", "expired", "re_pair", "storage_error", "protocol_unsupported", "direction_unconfirmed", "revocation_unconfirmed", "direction_superseded", "direction_blocked"]
     return strings.t(valid.indexOf(syncState) >= 0 ? syncState : "starting")
   }
   function errorText(code) {
@@ -171,10 +212,17 @@ Ui.Panel {
     target: root.service
     ignoreUnknownSignals: true
     function onReadyChanged() {
-      if (!root.service.ready) { root.directionRequestId = 0; root.inboxActionRequestId = 0; root.hideInbox() }
+      if (root.service.ready) {
+        root.openRequestedSettings()
+      } else {
+        root.directionRequestId = 0; root.inboxActionRequestId = 0; root.hideInbox()
+        root.copyRequestId = 0; root.settingsRequestId = 0; root.passwordRequestId = 0
+        root.pasteAfterCopy = false; root.pendingConfig = null; root.pendingPassword = ""
+      }
     }
+    function onConfigReadyChanged() { root.openRequestedSettings() }
     function onConfigChanged() { root.hideInbox() }
-    function onStatusChanged() { if (root.service.status.configApplyPending === true || ["offline", "credentials", "re_pair", "daemon_stopped", "config_error", "storage_error", "protocol_unsupported", "direction_unconfirmed", "revocation_unconfirmed", "direction_superseded", "direction_blocked"].indexOf(root.syncState) >= 0) root.hideInbox() }
+    function onStatusChanged() { if (root.service.status.configApplyPending === true || ["offline", "credentials", "re_pair", "daemon_stopped", "daemon_incompatible", "config_error", "storage_error", "protocol_unsupported", "direction_unconfirmed", "revocation_unconfirmed", "direction_superseded", "direction_blocked"].indexOf(root.syncState) >= 0) root.hideInbox() }
     function onReplied(id, method, ok, result, error) {
       if (method === "read_inbox" && id === root.inboxReadRequestId) {
         root.inboxReadRequestId = 0
@@ -205,8 +253,9 @@ Ui.Panel {
       } else if (method === "clear_history" && ok) {
         root.actionIndex = 0
       } else if (method === "set_config" && id === root.settingsRequestId) {
+        root.settingsRequestId = 0
         if (!ok) { root.pendingPassword = ""; root.pendingConfig = null; root.formError = error || "unknown"; return }
-        if (!root.pendingConfig || !root.hostWidget || typeof root.hostWidget.reflectSettings !== "function" || !root.hostWidget.reflectSettings(root.pendingConfig, root.pendingShowIcon)) {
+        if (!root.pendingConfig || !root.service.widgetSettings(root.pendingConfig, root.pendingShowIcon).saved) {
           root.pendingPassword = ""; root.pendingConfig = null; root.formError = "icon_setting_failed"; return
         }
         root.pendingConfig = null
@@ -217,6 +266,7 @@ Ui.Panel {
           password = ""
         } else root.cancelEditing()
       } else if (method === "set_password" && id === root.passwordRequestId) {
+        root.passwordRequestId = 0
         if (ok) root.cancelEditing(); else root.formError = error || "unknown"
       } else if (method === "test_filter" && id === root.testRequestId) {
         root.testResult = ok ? (result.matched ? "test_match" : "test_no_match") : (error || "unknown")
@@ -229,16 +279,21 @@ Ui.Panel {
       if (root.pasteTarget && ToplevelManager.activeToplevel === root.pasteTarget) pasteProcess.running = true
       else root.pasteUnavailable()
       root.pasteTarget = null
+      Qt.callLater(root.releaseDismissedPanel)
     }
   }
   Process {
     id: pasteProcess
     command: ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
-    onExited: function(exitCode, exitStatus) { if (exitCode !== 0) root.pasteUnavailable() }
+    onExited: function(exitCode, exitStatus) {
+      if (exitCode !== 0) root.pasteUnavailable()
+      Qt.callLater(root.releaseDismissedPanel)
+    }
   }
   Ui.KeyboardPanel {
     id: popup
     anchorItem: root.anchorItem
+    screen: root.shell ? root.standaloneScreen : anchorWindow ? anchorWindow.screen : null
     owner: root.identity
     bar: root.bar
     open: root.opened
@@ -259,6 +314,7 @@ Ui.Panel {
       property bool notifyOnSuccess: true
       property bool allowSensitive: false
       property bool autoApplySensitive: false
+      property bool hasBarWidget: false
       property bool showIcon: true
       property bool insecure: false
       property int intervalValue: 60
@@ -266,6 +322,10 @@ Ui.Panel {
       property int dedupeValue: 300
       property string userValue: userField.text
       function focusUrl() { urlField.forceActiveFocus() }
+      Connections {
+        target: root
+        function onEditingChanged() { if (!root.editing) passwordField.text = "" }
+      }
       function loadSettings() {
         var c = root.service.config || ({})
         var server = c.server || ({}), sync = c.sync || ({}), filter = c.filter || ({}), history = c.history || ({}), dedupe = c.dedupe || ({})
@@ -276,7 +336,9 @@ Ui.Panel {
         notifyOnSuccess = sync.notifyOnSuccess !== false
         allowSensitive = sync.allowSensitive === true
         autoApplySensitive = sync.autoApplySensitive !== false
-        showIcon = root.hostWidget ? root.hostWidget.iconShown : true
+        var widget = root.service.widgetSettings()
+        hasBarWidget = widget.available
+        showIcon = widget.showIcon
         historyLimit = Number(history.limit || 50); dedupeValue = dedupe.windowSec === undefined ? 300 : Number(dedupe.windowSec)
         insecure = server.insecure === true; testField.text = ""
       }
@@ -290,7 +352,7 @@ Ui.Panel {
           filter: filterConfig(), history: {enabled: historyEnabled, limit: historyLimit},
           dedupe: {windowSec: dedupeValue}, logging: old.logging || {level: "info"}
         }
-        root.pendingConfig = config; root.pendingShowIcon = showIcon; root.pendingPassword = passwordField.text; root.pendingAccount = userField.text.trim(); passwordField.text = ""; root.formError = ""
+        root.pendingConfig = config; root.pendingShowIcon = hasBarWidget ? showIcon : undefined; root.pendingPassword = passwordField.text; root.pendingAccount = userField.text.trim(); passwordField.text = ""; root.formError = ""
         root.settingsRequestId = root.service.request("set_config", {config: config}) || 0
         if (!root.settingsRequestId) { root.pendingPassword = ""; root.formError = "unknown" }
       }
@@ -506,7 +568,7 @@ Ui.Panel {
             spacing: Style.space(7)
             Ui.PanelSectionHeader { width: parent.width; text: strings.t("settings"); foreground: root.foreground }
             Text { textFormat: Text.PlainText; width: parent.width; text: strings.t("setup_hint"); color: Qt.darker(root.foreground, 1.4); font.family: root.fontFamily; font.pixelSize: root.fontTokens.bodySmall; wrapMode: Text.Wrap }
-            Ui.Toggle { width: parent.width; label: strings.t("show_icon"); description: strings.t("show_icon_note"); checked: keyCatcher.showIcon; onClicked: keyCatcher.showIcon = !keyCatcher.showIcon }
+            Ui.Toggle { visible: keyCatcher.hasBarWidget; width: parent.width; label: strings.t("show_icon"); description: strings.t("show_icon_note"); checked: keyCatcher.showIcon; onClicked: keyCatcher.showIcon = !keyCatcher.showIcon }
             Ui.Toggle { width: parent.width; label: strings.t("notify_on_success"); description: strings.t("notify_note"); checked: keyCatcher.notifyOnSuccess; onClicked: keyCatcher.notifyOnSuccess = !keyCatcher.notifyOnSuccess }
             Text { textFormat: Text.PlainText; text: strings.t("url"); color: root.foreground; font.family: root.fontFamily; font.pixelSize: root.fontTokens.bodySmall }
             Ui.TextField { id: urlField; width: parent.width; LayoutMirroring.enabled: false; placeholderText: "https://…" }

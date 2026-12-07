@@ -22,14 +22,15 @@ Item {
   property int nextId: 0
   property var pending: ({})
   property string pendingOsd: ""
+  property bool reflectingWidgetSettings: false
   readonly property bool busy: {
     if (automaticBusy) return true
     for (let key in pending) if (pending[key] === "push" || pending[key] === "pull") return true
     return false
   }
   signal replied(int id, string method, bool ok, var result, string error)
-  signal historyRequested()
   signal iconVisibilityRequested(bool visible)
+  signal widgetSettingsRequested(var request)
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   function notifySuccess(outcome) {
@@ -38,8 +39,7 @@ Item {
     notify(strings.t(outcome === "uploaded" ? "notify_pushed" : "notify_received"))
   }
   function notify(message) {
-    const icon = decodeURIComponent(String(Qt.resolvedUrl("assets/omaclipsync-icon.svg")).replace(/^file:\/\//, ""))
-    Quickshell.execDetached(["omarchy", "notification", "send", "--app-name", "Omaclipsync", "--icon", "io.github.infinifar.omaclipsync", "--image", icon, "--urgency", "normal", strings.t("title"), message])
+    Quickshell.execDetached(["omarchy", "notification", "send", "--app-name", "Omaclipsync", "--icon", "io.github.infinifar.omaclipsync", "--glyph", "󰅍", "--urgency", "normal", strings.t("title"), message])
   }
   function showDirectionOsd(direction, enabled) {
     const keys = {push: "direction_push", receive: "direction_receive", both: "direction_both"}
@@ -83,7 +83,12 @@ Item {
     var map = Object.assign({}, pending); delete map[message.id]; pending = map
     var result = message.result || ({})
     if (method === "hello") {
-      if (message.ok !== true || result.protocol !== 1) { process.running = false; failed(); return }
+      if (message.ok !== true || result.protocol !== 1) {
+        if (message.ok === true) stopped = true
+        failed()
+        process.running = false
+        return
+      }
       ready = true; handshake.stop(); stable.restart()
       request("get_config"); request("status")
     } else if (message.ok === true) {
@@ -109,14 +114,15 @@ Item {
   function failed() {
     if (shuttingDown || failureScheduled) return
     ready = false; automaticBusy = false; configReady = false; handshake.stop(); stable.stop(); pending = ({})
-    status = ({state: "daemon_stopped", enabled: false})
-    if (failures >= 3) { stopped = true; return }
-    failures += 1; failureScheduled = true
-    restart.interval = Math.pow(2, failures - 1) * 1000
+    status = ({state: stopped ? "daemon_incompatible" : "daemon_stopped", enabled: false})
+    if (stopped) return
+    failures = Math.min(failures + 1, 6); failureScheduled = true
+    restart.interval = Math.min(30000, Math.pow(2, failures - 1) * 1000)
     restart.restart()
   }
   function launch() {
     if (shuttingDown || stopped) return
+    if (process.running) { restart.restart(); return }
     failureScheduled = false
     process.running = true
     handshake.restart()
@@ -127,12 +133,28 @@ Item {
   function rePair() { return request("re_pair", {confirm: true}) }
   function toggleSync() { return request("toggle") }
   function setDirection(direction) { return request("set_direction", {direction: direction}) }
+  function widgetSettings(config, showIcon) {
+    // A widget owns the live bar entry. Settings can also save daemon config
+    // when no bar widget is present.
+    var result = {available: false, saved: true, showIcon: true, config: config, requestedVisibility: showIcon}
+    reflectingWidgetSettings = !!config
+    try {
+      widgetSettingsRequested(result)
+    } finally {
+      reflectingWidgetSettings = false
+    }
+    return result
+  }
+
+  function summonView(view) {
+    return shell && shell.summon("io.github.infinifar.omaclipsync", JSON.stringify({view: view})) ? "opened" : "unavailable"
+  }
   Component.onCompleted: launch()
   Component.onDestruction: { shuttingDown = true; restart.stop(); handshake.stop(); if (process.running) process.write('{"id":0,"method":"shutdown"}\n') }
 
   Commons.ShellIpc {
     target: "io.github.infinifar.omaclipsync"
-    function open(): string { return root.shell && root.shell.summon("io.github.infinifar.omaclipsync", "{}") ? "opened" : "unavailable" }
+    function open(): string { return root.summonView("main") }
     function showIcon(): string { root.iconVisibilityRequested(true); return "queued" }
     function hideIcon(): string { root.iconVisibilityRequested(false); return "queued" }
     function pull(): string { return root.pull(false) ? "queued" : "unavailable" }
@@ -146,10 +168,7 @@ Item {
     }
     function forgetPairingUnconfirmed(): string { return root.request("forget_pairing", {confirmRemoteRevocationUnconfirmed: true}) ? "queued; remote revocation UNCONFIRMED" : "unavailable" }
     function status(): string { return JSON.stringify(root.status) }
-    function openHistory(): string {
-      root.historyRequested()
-      return root.shell && root.shell.summon("io.github.infinifar.omaclipsync", "{}") ? "opened" : "unavailable"
-    }
+    function openHistory(): string { return root.summonView("history") }
   }
   Process {
     id: process
@@ -161,7 +180,7 @@ Item {
     stderr: SplitParser { onRead: function(data) {} }
   }
   Process { id: osdProcess; onExited: { if (root.pendingOsd) root.runOsd() } }
-  Timer { id: handshake; interval: 15000; onTriggered: { if (!root.ready) { process.running = false; root.failed() } } }
+  Timer { id: handshake; interval: 15000; onTriggered: { if (!root.ready) { root.failed(); process.running = false } } }
   Timer { id: restart; onTriggered: root.launch() }
   Timer { id: stable; interval: 60000; onTriggered: root.failures = 0 }
 }

@@ -22,3 +22,22 @@ for (const method of ["set_config", "toggle", "set_direction", "cycle_direction"
   check(Object.keys(pending).length === 0, method + ": request must complete")
   check(osds.length === (method === "cycle_direction" ? 1 : 0), method + ": OSD must not claim a successful switch")
 }
+
+const recoverySource = source.slice(source.indexOf("  function failed("), source.indexOf("  function reloadHistory("))
+{
+  let ready = true, automaticBusy = true, configReady = true, pending = {1: "status"}
+  let shuttingDown = false, failureScheduled = false, stopped = false, failures = 0, status
+  const process = {running: true}
+  const handshake = {stop() {}, restart() {}}, stable = {stop() {}}
+  const restart = {interval: 0, restart() {}}
+  const recover = eval("(() => {" + recoverySource + "; return {failed, launch}; })()")
+  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]) {
+    process.running = false
+    recover.failed()
+    recover.failed() // The same exit may be seen by both a timer and the Process.
+    check(failureScheduled && !stopped && restart.interval === delay, "transient recovery must keep retrying with a cap")
+    check(!ready && !automaticBusy && !configReady && Object.keys(pending).length === 0, "an exited daemon must retire its pending requests")
+    recover.launch()
+    check(process.running && !failureScheduled, "the next backoff tick must launch the daemon")
+  }
+}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 (2026-12-07)
+
+- Retry temporary gateway and connectivity failures and restore real-time synchronization after the notification worker exits. Retry daemon startup with capped backoff and answer the shell handshake while the keyring is still opening.
+- Adopt RustClipSync Core 0.4.1 for session recovery, direction reconciliation, reconnect delivery and durable upload retry on wire protocol 3.
+- Open settings from OmaPlug, enlarge the bar icon and add optional Omarchy-themed launcher and notification icons.
+
 ## 0.4.1 (2026-11-03)
 
 - Fail closed when a saved direction/pause change cannot clear encrypted state: adopt the saved selection, invalidate watcher/notification generations and quarantine the old session outside every sync path.

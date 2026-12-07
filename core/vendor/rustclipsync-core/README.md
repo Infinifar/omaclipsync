@@ -2,20 +2,21 @@
 
 English · [简体中文](README-ZH.md)
 
-The shared Rust engine used by [RustClipSync Desktop](https://github.com/Infinifar/rustclipsync-desktop) on Windows/Linux and the [Omaclipsync plugin](https://github.com/Infinifar/omaclipsync). It provides protocol-3 direction control, durable synchronization, encrypted state, sensitive inboxes and optional conflict recovery. Clients supply platform adapters for clipboard access, storage and credentials.
+The shared Rust engine used by [RustClipSync Desktop](https://github.com/Infinifar/rustclipsync-desktop), [RustClipSync Mobile](https://github.com/Infinifar/rustclipsync-mobile) and the [Omaclipsync plugin](https://github.com/Infinifar/omaclipsync). It provides protocol-3 direction control, durable synchronization, encrypted state, sensitive inboxes and optional conflict recovery. Clients supply platform adapters for clipboard access, storage and credentials.
 
-## Release 0.4.0
+## Release 0.4.1
 
-[Release notes](releases/v0.4.0.md) · [GitHub release](https://github.com/Infinifar/rustclipsync-core/releases/tag/v0.4.0)
+[Release notes](releases/v0.4.1.md) · [GitHub release](https://github.com/Infinifar/rustclipsync-core/releases/tag/v0.4.1)
 
 | Component | Matching release |
 | --- | --- |
-| Server | 3.0.0, wire protocol 3 |
-| Shared core | 0.4.0 |
-| Windows/Linux desktop | 0.5.0 |
-| Omaclipsync | 0.4.0 |
+| Server | 3.0.1, wire protocol 3 |
+| Shared core | 0.4.1 |
+| Windows/Linux desktop | 0.5.3 |
+| Mobile | 0.2.2 |
+| Omaclipsync | 0.4.2 |
 
-Mobile apps and Fcitx input methods are released separately. Check their wire-protocol support before switching a shared server; older clients need server 2.0.0. Android currently implements the protocol independently in Kotlin.
+The Fcitx keyboard 0.1.6 implements the same wire protocol in Kotlin. Clients using protocol 2 pair with server 2.0.0.
 
 ## Features
 
@@ -50,7 +51,7 @@ All network operations use `/api/...` and require wire protocol **3**. This rele
 
 The library has no Wayland, WinUI, Windows API, Secret Service, tray or file-path dependencies. Creating a session loads or creates encrypted state but does not connect to the network or read or write the clipboard. Hosts must serialize synchronization calls on a dedicated worker thread; do not perform blocking network operations on the UI thread.
 
-The current library version, `0.4.0`, identifies the shared Rust API independently of server and client product versions. The `/api/` prefix identifies the current HTTP API without a version in its path; `X-RCS-Protocol: 3` negotiates the required protocol.
+The current library version, `0.4.1`, identifies the shared Rust API independently of server and client product versions. The `/api/` prefix identifies the current HTTP API without a version in its path. `X-RCS-Protocol: 3` identifies the required protocol.
 
 ## Adapter responsibilities
 
@@ -118,12 +119,14 @@ with Bearer and the protocol header (never tokens in URLs), and sends tagged
 `SyncDirectionAck` device/session/version. WS connection or I/O failure retries
 **the identical operation** through HTTP, preserving idempotency when a WS ACK
 was lost. A failed HTTP retry remains pending. Direction control uses a separate
-mutex; the lock is not held across the HTTP long poll. The poll is capped at
-30 seconds; an initial discovery/control/fallback can add up to 40 seconds, so
-worker shutdown must remain off the UI thread. WebSocket frames are
+mutex, released before the HTTP long poll. The poll is capped at 30 seconds
+after bounded control reconciliation. Wait for worker shutdown off the UI
+thread. WebSocket frames are
 limited to 4096 bytes with a 10-second I/O deadline, including slow fragments. HTTPS discovery supplies the resolved peer address,
 avoiding an additional unbounded system DNS lookup. With an HTTP proxy that
-cannot carry the control socket, the same authenticated HTTP fallback is used.
+cannot carry the control socket, HTTP renews the same accepted session. If a
+direction reply is lost and the selection changes, the client reconciles its
+submitted versions with the server and reports the latest selection.
 
 HTTP fallback and state discovery use:
 
@@ -148,9 +151,9 @@ header. Structured errors also distinguish `UNAUTHENTICATED`, `DEVICE_MISMATCH`,
 `DIRECTION_FORBIDDEN`. Fenced sessions stop old workers; they do not silently
 claim another session to replay stale settings. An explicit host connection or
 policy update starts a new attempt. `SESSION_OFFLINE` means only the current
-session lease expired; the core reconnects with fresh GET+CAS without blindly
-retrying the old data request. Errors from an older in-flight session cannot
-reset or fence a newer accepted session. Data requests carry the accepted
+session lease expired; the core renews the same session with its next CAS
+version before the next data request. Replies from an obsolete local session
+or direction generation are discarded. Data requests carry the accepted
 `X-RCS-Sync-Session`; registration, direction control and cancellation do not.
 
 A reconnect reports the latest direction and waits for ACK before reading data.
@@ -165,8 +168,8 @@ Direction TTL is server-owned: valid reporting/login/activity refreshes it;
 `deliveryRevision` identifies an authorized per-device message. The notification
 worker keeps a separate monotonic observed-global cursor so filtered metadata
 does not cause a hot polling loop; host updates cannot roll that cursor back. A valid delivery
-older than the global revision is processed before advancing the local cursor.
-An absent delivery may advance observation, but never rebases a queued upload.
+older than the global revision advances the durable cursor only when it is
+handled. Empty delivery metadata can inform the conflict base of a new upload.
 Bodies require current direction/session authorization on the server. The
 existing durable apply journal, skipped acknowledgements, sensitive inbox,
 local generation checks and explicit conflict policy remain in effect.
@@ -255,7 +258,7 @@ This requires Python 3 and OpenSSL. It launches a temporary server, database and
 For local development with adjacent repositories:
 
 ```toml
-rustclipsync-core = { version = "=0.4.0", path = "../rustclipsync-core" }
+rustclipsync-core = { version = "=0.4.1", path = "../rustclipsync-core" }
 ```
 
 The [source repository](https://github.com/Infinifar/rustclipsync-core) is public under the MIT license and is not published on crates.io. To keep standalone Omaclipsync checkouts and source packages buildable, Omaclipsync consumes an automatically exported snapshot in `core/vendor/rustclipsync-core`:

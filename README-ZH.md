@@ -31,19 +31,19 @@ Omaclipsync 是 Omarchy Quattro 的轻量级文本剪贴板客户端插件，使
 仅支持当前 RustClipSync 协议，不提供协议选择项或 SyncClipboard 兼容传输；HTTP 接口统一使用 `/api/...` 前缀。
 
 
-本版本要求**协议 3**，配套**服务端 3.0.0**、独立桌面端 **0.5.0** 和共享 core **0.4.0**。移动端及 Fcitx 输入法单独发布，升级共享服务端前请确认它们的协议支持；旧客户端需使用服务端 2.0.0。
+Omaclipsync 0.4.2 使用**协议 3**，内置 **RustClipSync Core 0.4.1**。搭配 **RustClipSync 服务端 3.0.1** 可获得对应的重连与补发修复。升级共用的服务端前，请确认其他设备上的客户端支持协议 3。
 
 ## 多平台客户端
 
-以下客户端通过同一套自部署 RustClipSync 服务同步 UTF-8 文本，表中正式版本均支持**服务端 3.0.0／协议 3**：
+以下客户端使用**协议 3**，可通过同一套自部署 RustClipSync 服务同步 UTF-8 文本。
 
 | 平台 | 客户端与下载 | 说明 |
 | --- | --- | --- |
-| Omarchy Quattro，x86_64 | [Omaclipsync 0.4.1](https://github.com/Infinifar/omaclipsync/releases/tag/v0.4.1) | 顶栏插件，需要 Wayland data-control 支持。 |
-| Windows 11，x64 | [RustClipSync Desktop 0.5.0](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.0) | WinUI 3 界面；目前 Windows 安装程序尚未签名。 |
-| Linux，x86_64 | [RustClipSync Desktop 0.5.0](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.0) | 提供 Debian 12、Ubuntu 24.04、Fedora 43 和 Arch 安装包；支持 X11，以及提供 data-control 的 Wayland。缺少该协议的 GNOME Wayland 不支持。 |
-| Android 12+，ARM64／x86_64 | [RustClipSync Mobile 0.2.0](https://github.com/Infinifar/rustclipsync-mobile/releases/tag/v0.2.0) | 独立应用，无需更换输入法。 |
-| Android，ARM64 | [Fcitx5 RustClipSync Keyboard 0.1.5](https://github.com/Infinifar/fcitx5-android-bibi-keyboard/releases/tag/0.1.5) | 输入法分支内置同步模块；上游 Fcitx5 安装包不包含该模块。 |
+| Omarchy Quattro，x86_64 | [Omaclipsync 0.4.2](https://github.com/Infinifar/omaclipsync/releases/tag/v0.4.2) | 顶栏插件，可从 OmaPlug 打开设置。需要 Wayland data-control 支持。 |
+| Windows 11，x64 | [RustClipSync Desktop 0.5.3](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.3) | 使用 WinUI 3，安装程序尚未签名。 |
+| Linux，x86_64 | [RustClipSync Desktop 0.5.3](https://github.com/Infinifar/rustclipsync-desktop/releases/tag/v0.5.3) | 提供 Debian 12、Ubuntu 24.04、Fedora 43 和 Arch 安装包。支持 X11 与提供 data-control 的 Wayland 合成器。 |
+| Android 12+，ARM64／x86_64 | [RustClipSync Mobile 0.2.2](https://github.com/Infinifar/rustclipsync-mobile/releases/tag/v0.2.2) | 独立应用。 |
+| Android，ARM64 | [Fcitx5 RustClipSync Keyboard 0.1.6](https://github.com/Infinifar/fcitx5-android-bibi-keyboard/releases/tag/0.1.6) | 内置同步模块的输入法分支。 |
 | iPhone／iPad | [RustClipSync Mobile 项目](https://github.com/Infinifar/rustclipsync-mobile) | Swift／SwiftUI 客户端仍在开发，尚无 iOS 正式版本。 |
 
 各设备配置相同的 HTTPS 服务端基础地址与账户即可。地址末尾不要手动添加 `/api`，客户端会自行拼接接口路径。这些项目目前尚未提供 macOS 客户端正式版。
@@ -56,7 +56,7 @@ Omaclipsync 是 Omarchy Quattro 的轻量级文本剪贴板客户端插件，使
 
 - **实时接收，事件驱动推送**：本机复制由 Wayland data-control 事件触发；远端变化通过 HTTPS 长轮询通知，随后读取最新内容。
 - **自动恢复**：实时连接中断后回退到低频轮询；默认 60 秒，可设置 30–300 秒。后台按退避策略重连，恢复后立即检查最新内容。
-- **融入桌面**：顶栏显示连接状态，面板提供推送、接收和暂停；支持中文和英文随系统语言切换。
+- **桌面集成**支持从 OmaPlug 或顶栏打开设置。顶栏显示同步状态，面板提供推送、接收和暂停。可选的桌面启动器和通知图标跟随 Omarchy 的图标套件。
 - **同步方向**：主面板可选单向推送、单向接收或双向自动同步（默认）。手动收发同样遵守方向；暂停会阻止推送和接收。
 - **可选的本地历史**：默认关闭，可浏览、复制、粘贴和收藏最多 5 条；收藏置顶，清空普通历史时保留。启用后内容以明文保存在本机，也可以使用系统剪贴板历史代替。
 - **同步通知**：默认开启，可在设置中关闭。成功推送或接收新文本时显示通知，不包含剪贴板正文；内容未变化或同步失败时不提示成功。
@@ -91,14 +91,13 @@ Omaclipsync 是 Omarchy Quattro 的轻量级文本剪贴板客户端插件，使
 
 **依赖**：可用的 Secret Service 密钥环及 `secret-tool`；通知需要 Omarchy 通知服务和 `omarchy notification send`；自动同步需要原生 data-control 监听；历史条目的自动粘贴需要 `wtype`。使用 Git 安装还需要 Git 和受信任的 HTTPS 服务器。
 
-为了让通知历史也能显示 Omaclipsync 图标，请在安装插件后将附带的图标安装到用户图标主题：
+安装插件后，在插件目录运行以下命令，即可添加桌面启动器，并为启动器和通知启用主题图标。
 
 ```sh
-install -Dm644 "$HOME/.config/omarchy/plugins/io.github.infinifar.omaclipsync/assets/omaclipsync-icon.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/io.github.infinifar.omaclipsync.svg"
-gtk-update-icon-cache -ft "$HOME/.local/share/icons/hicolor"
+./scripts/install-desktop-integration.sh
 ```
 
-实时通知还会直接提供插件自带的图标。卸载后如果不再需要，可自行删除安装的图标文件。`gtk-update-icon-cache` 由 GTK 提供；安装后桌面会话可能需要重新加载图标主题。
+Papercraft 和 Arcade 图标集使用当前 Omarchy 主题的配色，Original 使用插件原始图标。自定义图标集也可以用 `io.github.infinifar.omaclipsync` 作为图标名。安装脚本保留自定义图标，并备份按旧说明安装的同名 SVG，让 Omarchy 可以接管该图标。
 
 插件运行在未沙箱化的 Omarchy shell 中，具有当前用户权限；请先审阅源码及仓库内的 x86_64 预编译二进制。
 
@@ -145,7 +144,7 @@ omarchy plugin add https://github.com/Infinifar/omaclipsync.git --enable
 
 ## 配置和使用
 
-1. 在顶栏打开 Omaclipsync，进入 **设置**，填写 服务端的 HTTPS 地址、用户名和密码并保存。URL 必须指向服务根地址，包括部署时配置的路径前缀（如有）。
+1. 在 OmaPlug 中找到已启用的 Omaclipsync，点击 **OPEN** 直接进入设置。也可以点击顶栏的 Omaclipsync 图标，再进入 **设置**。填写服务端的 HTTPS 地址、用户名和密码并保存。URL 必须指向服务根地址，包括部署时配置的路径前缀（如有）。
 2. 密码保存到系统 Secret Service 密钥环，不写入配置文件；留空会保留当前账户已有密码。密钥环锁定时请先解锁。
 3. 首次配对从服务端当前版本开始，不覆盖旧的本地内容；启动时已有的本机剪贴板也不会自动推送。离线补发受服务端管理窗口限制，每设备最多一条满足接收条件的最新消息，本地待发送内容与远端冲突时不会静默覆盖；确认后点击 **推送** 可选择当前本地剪贴板。面板也提供 **接收** 和 **暂停**。
 4. 在设置中按需启用历史和过滤。选择历史条目会改变系统剪贴板，开启同步时可能被推送到服务器。粘贴会向打开历史前的应用发送 Shift+Insert；如果原窗口不可用，则仅复制并提示。
@@ -182,13 +181,13 @@ o.bind("SUPER + ALT + C", "Cycle Omaclipsync direction", "omarchy shell io.githu
 
 快捷键按单向推送 → 单向接收 → 双向同步循环，并在屏幕下方的 Omarchy OSD 中显示保存后的方向。自动同步暂停时，OSD 也会显示暂停状态。插件不会自动添加或修改快捷键。
 
-设置中的 **显示顶栏图标** 默认开启。关闭后只隐藏图标，服务继续运行。建议隐藏前先配置历史快捷键，以便打开历史面板、返回设置并重新显示图标。请保留 Omaclipsync 在顶栏布局中的组件：移除组件或禁用插件不同于隐藏图标，可能导致面板无法打开。
+组件位于顶栏布局中时，**显示顶栏图标** 默认开启。关闭后只隐藏图标，服务继续运行。可在 OmaPlug 点击 **OPEN** 重新打开设置并显示图标。组件移出顶栏布局后，OmaPlug 仍可打开已启用插件的设置，此时界面隐藏图标开关。
 
-也可以直接打开主面板，在设置中重新开启 **显示顶栏图标**：
+也可以通过命令打开主面板或设置。
 
 ```sh
 omarchy shell io.github.infinifar.omaclipsync open
-# 或者：
+# 直接打开设置
 omarchy shell shell summon io.github.infinifar.omaclipsync '{}'
 ```
 

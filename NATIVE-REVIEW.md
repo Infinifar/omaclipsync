@@ -1,6 +1,6 @@
 # Native review guide
 
-Plugin: `io.github.infinifar.omaclipsync`. This candidate supports only the current RustClipSync protocol, using `/api/...`. The prior approved marketplace snapshot is `d59ea2974a414316efdaa5323475970bc051b643` (0.3.0); the pause/storage finding concerns the subsequent 0.4.0 candidate `9d6f3e36ad58e30095b6d87569171369460d488f`. This inventory supports maintainer review; it is not independent security approval.
+Plugin `io.github.infinifar.omaclipsync` uses RustClipSync wire protocol 3 and `/api/...` endpoints. The marketplace last reviewed v0.4.1 at `25cbe56773e2f31cb888d40853e6c1ef16780366`. The pause and storage finding concerned the v0.4.0 candidate `9d6f3e36ad58e30095b6d87569171369460d488f`. [Marketplace review record](https://github.com/omacom/omarchy-plugin-marketplace/issues/14015#issuecomment-7303514239)
 
 ## Removed capabilities and the retention finding
 
@@ -16,13 +16,17 @@ Blocked application retries re-read the configuration at most every 30 seconds, 
 
 Regression fixtures use a paired encrypted local session and a directory at the atomic replacement target to fail state writes while configuration writes succeed. They cover pause, receive-only, cycling, settings, file reload, delayed callbacks, manual actions, recovery without a file change and restart-time activation failure. Fixtures make no network/Wayland calls. Shell reply tests execute the actual `Service.qml` receive handler under Node/GJS.
 
+## Connection recovery (0.4.2)
+
+`syncclipd` answers the shell handshake from its IPC reader while the main loop loads credentials or waits for the network. The daemon recovers from temporary gateway errors, retries interrupted keyring access and restarts a finished notification worker. `Service.qml` limits daemon restart backoff to 30 seconds. The shared session reconciles direction updates and reuses upload identities across retries.
+
 ## Current source boundaries
 
 | Files | Review boundary |
 | --- | --- |
 | `core/src/bin/syncclipd.rs` | One shared-core session; pairing, configuration, bounded event queues, notification generation checks, recovery, direction controls and ID-checked inbox requests. Enabling the plugin immediately starts this bundled native daemon through `Service.qml`. |
 | `core/src/session.rs`, `state.rs`, `client.rs`, `worker.rs` | Linux adapters/re-exports for the shared engine: native Wayland, per-account Secret Service key, bounded encrypted state and durable directory sync. Explicit inbox copy carries an origin marker and cancels pending upload. |
-| `core/vendor/rustclipsync-core/` | Automatically exported core 0.4.0 source snapshot, verified by `UPSTREAM.json` file hashes. The authoritative transport/state implementation is maintained in the separate shared-core repository; consumer copies are not edited by hand. |
+| `core/vendor/rustclipsync-core/` | Generated from RustClipSync Core 0.4.1 commit `d5632141e0372b9654598661590f79ca9663f2fa`. `UPSTREAM.json` records the SHA-256 of each exported file. [Upstream commit](https://github.com/Infinifar/rustclipsync-core/commit/d5632141e0372b9654598661590f79ca9663f2fa) |
 | `core/src/config.rs`, `history.rs`, `inbox.rs` | Strict config validation, bounded optional history and five favorites, metadata-only inbox status, bounded explicit preview chunks and stale-ID rejection. Ordinary history remains plaintext when enabled. |
 | `core/src/wayland.rs` | Regular clipboard only, native data-control events and same-offer sensitivity/origin hints, bounded reads and timeout. Failure to establish the native watcher pauses synchronization. A sensitivity hint cannot identify every secret. |
 | `Panel.qml`, `Service.qml` | Real-time status is named `realtime`; no protocol/version selector. Explicit reveal uses plain text, 64 KiB maximum preview, full-text copy stays native, and reveal is cleared on close/replacement/disconnection. |

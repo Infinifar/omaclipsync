@@ -1,6 +1,8 @@
 use std::{
-    io::Write,
+    io::{BufRead, BufReader, Write},
     process::{Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 #[test]
 fn daemon_handshake_status_toggle_and_shutdown() {
@@ -50,4 +52,60 @@ fn daemon_handshake_status_toggle_and_shutdown() {
         std::fs::metadata(config).unwrap().permissions().mode() & 0o777,
         0o600
     );
+}
+
+#[test]
+fn hello_is_available_while_secret_service_is_blocked() {
+    use omaclipsync_core::config::Config;
+    use std::{fs, os::unix::fs::PermissionsExt, thread};
+
+    let root = tempfile::tempdir().unwrap();
+    let config_dir = root.path().join("config");
+    let config_path = config_dir.join("omaclipsync/config.json");
+    let mut config = Config::default();
+    config.server.url = "https://127.0.0.1:1".into();
+    config.server.user = "fixture".into();
+    config.write(&config_path).unwrap();
+    let tool = root.path().join("secret-tool");
+    fs::write(
+        &tool,
+        "#!/bin/sh\n: > \"$TEST_FIXTURE_DIR/waiting\"\nwhile [ ! -e \"$TEST_FIXTURE_DIR/release\" ]; do /usr/bin/sleep 0.02; done\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_syncclipd"))
+        .env("PATH", root.path())
+        .env("TEST_FIXTURE_DIR", root.path())
+        .env("XDG_CONFIG_HOME", config_dir)
+        .env("XDG_DATA_HOME", root.path().join("data"))
+        .env("XDG_STATE_HOME", root.path().join("state"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if value["id"] == 1 {
+                let _ = tx.send(value);
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !root.path().join("waiting").is_file() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let waiting = root.path().join("waiting").is_file();
+    let stdin = child.stdin.as_mut().unwrap();
+    writeln!(stdin, r#"{{"id":1,"method":"hello"}}"#).unwrap();
+    let reply = rx.recv_timeout(Duration::from_secs(2));
+    fs::write(root.path().join("release"), b"").unwrap();
+    writeln!(stdin, r#"{{"id":2,"method":"shutdown"}}"#).unwrap();
+    child.stdin.take();
+    assert!(child.wait().unwrap().success());
+    reader.join().unwrap();
+    assert!(waiting, "the fixture did not block keyring startup");
+    assert_eq!(reply.unwrap()["result"]["protocol"], 1);
 }

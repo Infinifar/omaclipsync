@@ -84,6 +84,7 @@ struct App {
     session: Option<LiveSession>,
     application: ConfigApplication,
     next_apply_retry: Instant,
+    retry_credentials: bool,
     worker: Option<worker::Worker>,
     conflict: bool,
     clipboard_latest: Arc<Mutex<Option<(u64, u64, wayland::ClipboardChange)>>>,
@@ -128,6 +129,7 @@ impl App {
             session: None,
             application: ConfigApplication::Applied,
             next_apply_retry: now,
+            retry_credentials: false,
             worker: None,
             conflict: false,
             clipboard_latest: Arc::new(Mutex::new(None)),
@@ -176,6 +178,7 @@ impl App {
         // This is an observed file version, not proof that its policy was applied.
         self.config_stamp = self.stamp();
         self.next_apply_retry = Instant::now() + CONFIG_APPLY_RETRY;
+        self.retry_credentials = false;
         let config = match Config::read(&self.paths.config) {
             Ok(c) => c,
             Err(ConfigError::Io(e)) if e.kind() == io::ErrorKind::NotFound => Config::default(),
@@ -205,23 +208,28 @@ impl App {
     fn apply(&mut self, config: Config) -> Result<(), &'static str> {
         let policy_changed = config.sync.direction != self.config.sync.direction
             || config.sync.enabled != self.config.sync.enabled;
+        let same_server = config.server == self.config.server;
         // Invalidate buffered and in-flight callbacks before any fallible cleanup.
         self.stop_notifications();
         self.stop_watcher();
-        let previous = self.session.take();
         let deferred = match std::mem::replace(&mut self.application, ConfigApplication::Applied) {
-            ConfigApplication::Blocked(session) => session,
+            ConfigApplication::Blocked(session) => session.map(|v| *v),
             ConfigApplication::Applied => None,
         };
-        let cleanup = deferred.or_else(|| previous.filter(|_| policy_changed).map(Box::new));
-        self.conflict = false;
+        let cleanup_pending = deferred.is_some() || policy_changed;
+        let mut previous = self.session.take().or(deferred);
+        let new_selection = cleanup_pending || previous.is_none() || !same_server;
+        if new_selection {
+            self.conflict = false;
+        }
+        self.retry_credentials = false;
         if self.config != config || self.config_revision == 0 {
             self.config_revision = self.config_revision.wrapping_add(1);
         }
         self.config = config;
-        if let Some(mut session) = cleanup {
+        if let Some(session) = previous.as_mut().filter(|_| cleanup_pending) {
             if session.record_clear().is_err() {
-                return Err(self.block_application(Some(*session)));
+                return Err(self.block_application(previous));
             }
         }
         let filter = match self.config.validate() {
@@ -255,9 +263,23 @@ impl App {
             self.stop_watcher();
             return Ok(());
         }
+        if let Some(mut session) = previous.filter(|_| same_server) {
+            session.update_policy(filter, self.config.sync.allow_sensitive);
+            session.use_sensitive_inbox(!self.config.sync.auto_apply_sensitive);
+            session.require_clipboard_confirmation();
+            session.history = history;
+            if new_selection {
+                return self.activate_session(session);
+            }
+            self.session = Some(session);
+            self.needs_check = true;
+            return Ok(());
+        }
         let password = match keyring::lookup(&self.config.server.user) {
             Ok(v) => v,
-            Err(_) => {
+            Err(err) => {
+                self.retry_credentials = !matches!(err, keyring::KeyringError::Invalid);
+                self.next_apply_retry = Instant::now() + CONFIG_APPLY_RETRY;
                 self.state = "credentials";
                 self.stop_watcher();
                 return Ok(());
@@ -277,6 +299,8 @@ impl App {
         ) {
             Ok(session) => session,
             Err(SyncError::Credentials) => {
+                self.retry_credentials = true;
+                self.next_apply_retry = Instant::now() + CONFIG_APPLY_RETRY;
                 self.state = "credentials";
                 return Ok(());
             }
@@ -533,12 +557,22 @@ impl App {
         if now >= self.next_config_check {
             self.next_config_check = now + Duration::from_secs(1);
             if self.stamp() != self.config_stamp
-                || (self.config_apply_pending() && now >= self.next_apply_retry)
+                || ((self.config_apply_pending() || self.retry_credentials)
+                    && now >= self.next_apply_retry)
             {
                 let _ = self.reload();
             }
         }
         self.notification_events(now);
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(worker::Worker::is_finished)
+        {
+            self.stop_notifications();
+            self.needs_check = true;
+            self.pull_pending = true;
+        }
         self.ensure_watcher(now);
         if self.session.is_some() {
             self.tick_sync(out, now);
@@ -546,7 +580,9 @@ impl App {
     }
     fn sync_failure(&mut self, error: SyncError) {
         self.needs_check = true;
-        self.stop_notifications();
+        if !error.is_retryable() {
+            self.stop_notifications();
+        }
         self.state = match error {
             SyncError::Remote(Error::Protocol(error)) => {
                 use rustclipsync_core::direction::DirectionErrorCode;
@@ -626,14 +662,16 @@ impl App {
             && now >= self.next_poll
             && self.state == "direction_unconfirmed"
         {
-            let direction = self.config.sync.direction.server_direction();
             let observed = self.clipboard_serial.load(Ordering::SeqCst);
             let session = self.session.as_mut().unwrap();
             let result = session
-                .set_sync_direction(direction, true)
+                .check()
                 .and_then(|_| session.flush(observed).map(|_| ()));
             match result {
-                Ok(()) => self.state = "paused",
+                Ok(()) => {
+                    self.state = "paused";
+                    self.backoff = 1;
+                }
                 Err(error) => {
                     self.sync_failure(error);
                     if self.state == "offline" {
@@ -641,7 +679,6 @@ impl App {
                     }
                 }
             }
-            self.next_poll = now + Duration::from_secs(self.backoff);
         }
         let change = self
             .clipboard_latest
@@ -731,7 +768,7 @@ impl App {
             }
             self.needs_check = false;
             self.pull_pending = true;
-            if self.config.sync.direction.can_receive() {
+            if self.worker.is_none() && self.config.sync.direction.can_receive() {
                 let session = self.session.as_ref().unwrap();
                 self.worker = Some(worker::Worker::start(
                     Arc::clone(&session.remote),
@@ -775,7 +812,9 @@ impl App {
             let session = self.session.as_mut().unwrap();
             let recovering = session.persisted.state.resolving_conflict;
             let (result, recovering) = match session.flush(observed) {
-                Err(SyncError::Conflict) => (session.recover_upload_conflict(observed), true),
+                Err(SyncError::Conflict | SyncError::Expired) => {
+                    (session.recover_upload_conflict(observed), true)
+                }
                 result => (result, recovering),
             };
             match result {
@@ -936,7 +975,12 @@ impl App {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 match keyring::store(account, password) {
-                    Ok(()) => self.reload().map(|()| self.status()),
+                    Ok(()) => {
+                        if account == self.config.server.user {
+                            self.session = None;
+                        }
+                        self.reload().map(|()| self.status())
+                    }
                     Err(_) => Err("keyring_failed"),
                 }
             }
@@ -1282,6 +1326,14 @@ fn main() {
             match protocol::read_line(&mut reader) {
                 Ok(Some(line)) => {
                     let msg = match Request::parse(&line) {
+                        Ok(req) if req.method == "hello" => {
+                            if protocol::reply(&mut io::stdout(), req.id, Ok(&protocol::hello()))
+                                .is_err()
+                            {
+                                return;
+                            }
+                            continue;
+                        }
                         Ok(req) => Message::Request(req),
                         Err(_) => Message::InvalidRequest,
                     };
@@ -1297,8 +1349,7 @@ fn main() {
         }
     });
     let mut app = App::new(paths, tx, env::args().any(|arg| arg == "--verbose"));
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
+    let mut out = io::stdout();
     let mut published = Value::Null;
     loop {
         app.tick(&mut out);
@@ -1362,6 +1413,9 @@ fn main() {
             }
             Message::WatcherEnded(generation) => {
                 if generation == app.watcher_generation {
+                    if let Some(session) = &mut app.session {
+                        session.require_clipboard_confirmation();
+                    }
                     app.watcher_active = false;
                     app.watcher_cancel = None;
                     app.watcher_retry = Instant::now() + Duration::from_secs(3);

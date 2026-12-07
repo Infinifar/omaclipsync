@@ -7,7 +7,7 @@ The 0.2.3 release workflow packaged committed files without rebuilding them. Its
 - Target: `x86_64-unknown-linux-gnu` (Linux amd64).
 - Builder: `mirror.gcr.io/library/rust@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b`.
 - Rust/Cargo 1.99.1, Debian GCC 12.2.0 and GNU ld 2.40 are inside that immutable image.
-- `core/Cargo.lock`, the committed vendored `rustclipsync-core` 0.4.0 snapshot and release profile in `core/Cargo.toml` are build inputs.
+- The build uses `core/Cargo.lock`, the committed `rustclipsync-core` 0.4.1 source snapshot and the release profile in `core/Cargo.toml`. [Vendored source commit](https://github.com/Infinifar/rustclipsync-core/commit/d5632141e0372b9654598661590f79ca9663f2fa)
 - Source mounts read-only at `/src`; each invocation gets a fresh `/build` directory. `RUSTFLAGS` remaps `/src` to `/omaclipsync`; incremental builds are disabled. `SOURCE_DATE_EPOCH=0`, `TZ=UTC`, `LC_ALL=C`.
 - Cargo fetch may access crates.io to populate the cache. Compilation uses `--locked --offline` with container networking disabled. No desktop sockets, credentials, or application state are mounted. The builder runs source-built Rust regression tests, including isolated daemon/CLI fixture tests, before compiling the release outputs. It never executes the committed executables.
 
@@ -29,10 +29,10 @@ git checkout <exact-review-commit>
 
 Maintainers intentionally updating the committed binaries use `--update-bundled`, inspect and commit the result, then run default comparison mode from that clean commit. Update mode is preparation, not independent verification.
 
-The GitHub workflow runs on pushes to `main`, manual dispatch, and published releases. GitLab has an equivalent `reproduce` stage. Both release paths must pass the comparison before `package.sh --use-verified` packages the rebuilt files. The archive includes `BUILD-EVIDENCE.txt`; releases also attach that report, both executables, and `SHA256SUMS`. The release tag must match the manifest version.
+The GitHub workflow runs on pushes to `main` and version tags, manual dispatch, and published releases. GitLab has an equivalent `reproduce` stage. Both release paths compare the executables before `package.sh --use-verified` packages the rebuilt files. The archive includes `BUILD-EVIDENCE.txt`. Releases attach the report, both executables and `SHA256SUMS` alongside the archive. The release tag matches the manifest version.
 
 A generic `./scripts/package.sh` still builds from source using the local compiler; those bytes need not match the fixed toolchain. `--use-bundled` only packages existing files and supplies no source comparison. Neither is the release CI path.
 
 ## Review scope
 
-See [NATIVE-REVIEW.md](NATIVE-REVIEW.md) for the substantial native change since the listed marketplace snapshot. Successful reproduction is evidence of provenance, not marketplace approval or an independent security review. Existing release tags and the pending marketplace ticket are preserved.
+Successful reproduction establishes source-to-binary provenance for the tested commit. Marketplace approval applies to the exact commit its maintainers reviewed. [Native review notes](NATIVE-REVIEW.md)

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Omaclipsync
+Comment=Open clipboard sync settings
+Comment[zh_CN]=打开剪贴板同步设置
+Exec=omarchy shell shell summon io.github.infinifar.omaclipsync "{}"
+TryExec=omarchy
+Icon=io.github.infinifar.omaclipsync
+Terminal=false
+Categories=Utility;

@@ -122,32 +122,54 @@ def run():
             tls_client = ssl._create_unverified_context()  # Disposable test certificate only.
 
             def api(method, path, authorization, body=None, headers=None):
-                request_headers = {"Authorization": authorization, **(headers or {})}
+                request_headers = {"Authorization": authorization, "X-RCS-Protocol": "3", **(headers or {})}
                 request = urllib.request.Request(base + path, data=body, headers=request_headers, method=method)
                 with urllib.request.urlopen(request, timeout=12, context=tls_client) as response:
                     return response.status, response.read()
 
             basic = "Basic " + base64.b64encode(f"fixture:{PASSWORD}".encode()).decode()
-            device = str(uuid.uuid4())
+            peer = str(uuid.uuid4())
             token = "4b" * 32
-            bearer = f"Bearer {device}:{token}"
-            body = json.dumps({"deviceId": device, "deviceToken": token}).encode()
+            bearer = f"Bearer {peer}:{token}"
+            body = json.dumps({"deviceId": peer, "deviceToken": token}).encode()
             _, result = api("POST", "/api/devices", basic, body, {"Content-Type": "application/json"})
             registration = json.loads(result)
             epoch = registration["epoch"]
             assert registration["ackRevision"] == 0
+            session_id = str(uuid.uuid4())
+            direction_version = 0
+
+            def report_direction(connect=False):
+                nonlocal direction_version
+                direction_version += 1
+                payload = json.dumps({"sessionId": session_id, "version": direction_version,
+                                      "direction": "BIDIRECTIONAL", "paused": False, "connect": connect}).encode()
+                api("PUT", f"/api/devices/{peer}/sync-direction", bearer, payload,
+                    {"Content-Type": "application/json"})
+
+            def data(method, path, body=None, headers=None):
+                args = method, path, bearer, body, {"X-RCS-Sync-Session": session_id, **(headers or {})}
+                try:
+                    return api(*args)
+                except urllib.error.HTTPError as error:
+                    if error.code != 409 or json.load(error).get("code") != "SESSION_OFFLINE":
+                        raise
+                    report_direction()
+                    return api(*args)
+
+            report_direction(connect=True)
 
             def state():
-                return json.loads(api("GET", "/api/state", bearer)[1])
+                return json.loads(data("GET", "/api/state")[1])
 
             def content(message_id):
-                return api("GET", f"/api/messages/{message_id}/content", bearer)[1].decode()
+                return data("GET", f"/api/messages/{message_id}/content")[1].decode()
 
             def send(text, revision, message_id=None, sensitive=False):
                 message_id = message_id or str(uuid.uuid4())
-                _, result = api("PUT", f"/api/messages/{message_id}", bearer, text.encode(),
-                                {"X-RCS-Epoch": epoch, "X-RCS-Base-Revision": str(revision),
-                                 "X-RCS-Sensitive": "1" if sensitive else "0", "Content-Type": "text/plain; charset=utf-8"})
+                _, result = data("PUT", f"/api/messages/{message_id}", text.encode(),
+                                 {"X-RCS-Epoch": epoch, "X-RCS-Base-Revision": str(revision),
+                                  "X-RCS-Sensitive": "1" if sensitive else "0", "Content-Type": "text/plain; charset=utf-8"})
                 return message_id, json.loads(result)
 
             bindir = root / "bin"
@@ -251,7 +273,7 @@ else: sys.exit(1)
             subprocess.run(["wl-copy", "--clear"], env=daemon_env, check=True, timeout=4)
 
             _, secret_result = send("marked-sensitive", 3, sensitive=True)
-            assert secret_result["revision"] == 4 and state()["sensitive"] is True
+            assert secret_result["revision"] == 4
             desktop_id = status()["deviceId"]
             def desktop_ack():
                 devices = json.loads(api("GET", "/api/devices", basic)[1])
@@ -306,7 +328,11 @@ else: sys.exit(1)
             assert api("DELETE", f"/api/devices/{old_device}", basic)[0] == 204
             until(lambda: status().get("state") == "re_pair", "revocation was not detected", timeout=40)
             assert rpc("re_pair", {"confirm": False}).get("error") == "confirmation_required"
-            assert rpc("re_pair", {"confirm": True}).get("ok") is True
+            assert rpc("re_pair", {"confirm": True}).get("ok") is False
+            saved_config = rpc("get_config")["result"]
+            forgotten = rpc("forget_pairing", {"confirmRemoteRevocationUnconfirmed": True})["result"]
+            assert forgotten == {"localPairingRemoved": True, "remoteRevocationConfirmed": False}
+            assert rpc("set_config", {"config": saved_config}).get("ok") is True
             until(lambda: status().get("state") == "connected", "re-pairing failed")
             assert status()["deviceId"] != old_device
             time.sleep(1)

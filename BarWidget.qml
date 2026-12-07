@@ -35,9 +35,10 @@ BarWidget {
     var current = Settings.snapshot(settings)
     if (!settingsObserved) return
     let delta = Settings.changed(previousWidgetSettings, current)
+    previousWidgetSettings = current
+    if (service && service.reflectingWidgetSettings) return
     let pending = Object.assign({}, pendingWidgetSettings, delta)
     pendingWidgetSettings = pending
-    previousWidgetSettings = current
     flushWidgetSettings()
   }
   function flushWidgetSettings() {
@@ -63,8 +64,13 @@ BarWidget {
   Connections {
     target: root.service
     ignoreUnknownSignals: true
-    function onHistoryRequested() { if (root.panelItem) root.panelItem.showHistory() }
     function onIconVisibilityRequested(visible) { root.reflectSettings(null, visible) }
+    function onWidgetSettingsRequested(request) {
+      if (request.available || !root.barApi || !root.barApi.shell) return
+      request.available = true
+      request.showIcon = root.iconShown
+      if (request.config) request.saved = root.reflectSettings(request.config, request.requestedVisibility)
+    }
     function onReadyChanged() {
       if (!root.service.ready && root.widgetRequestId) {
         root.pendingWidgetSettings = Object.assign({}, root.inFlightWidgetSettings, root.pendingWidgetSettings)
@@ -109,7 +115,7 @@ BarWidget {
     onPressed: function(b) { if (b === Qt.LeftButton) root.toggle() }
     Item {
       anchors.centerIn: parent
-      width: root.barStyle.iconSize
+      width: Math.min(root.barStyle.iconSize * 1.3, button.width, button.height)
       height: width
       scale: button.pressScale
       Image {

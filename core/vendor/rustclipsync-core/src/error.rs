@@ -11,7 +11,23 @@ pub enum Error {
     HashMismatch,
     Filtered,
     DirectionRequired,
+    SessionSuperseded,
     Protocol(crate::direction::SyncDirectionError),
+}
+
+impl Error {
+    /// Whether the same operation may be retried without changing user settings.
+    pub fn is_retryable(&self) -> bool {
+        use crate::direction::DirectionErrorCode::{RateLimited, SessionOffline};
+        matches!(
+            self,
+            Self::Http(_)
+                | Self::Io(_)
+                | Self::Json(_)
+                | Self::SessionSuperseded
+                | Self::Status(408 | 425 | 429 | 500 | 502..=504 | 506..=599)
+        ) || matches!(self, Self::Protocol(v) if matches!(v.code, RateLimited | SessionOffline))
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -28,6 +44,9 @@ impl std::fmt::Display for Error {
             Self::Filtered => f.write_str("content rejected by the filter"),
             Self::DirectionRequired => {
                 f.write_str("synchronization direction has not been configured")
+            }
+            Self::SessionSuperseded => {
+                f.write_str("synchronization session changed during the request")
             }
             Self::Protocol(error) => {
                 write!(f, "synchronization control rejected: {:?}", error.code)

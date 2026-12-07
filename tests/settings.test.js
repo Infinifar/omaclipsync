@@ -1,5 +1,17 @@
 const assert = require("node:assert/strict")
 const settings = require("../Settings.js")
+const manifest = require("../manifest.json")
+
+// OmaPlug shows OPEN for enabled panel plugins and summons them with "{}".
+assert.ok(manifest.kinds.includes("panel"), "OmaPlug must offer OPEN for Omaclipsync")
+assert.ok(require("node:fs").existsSync(require("node:path").join(__dirname, "..", manifest.entryPoints.panel)))
+assert.equal(settings.panelView("{}"), "settings")
+assert.equal(settings.panelView(""), "settings")
+assert.equal(settings.panelView("invalid JSON"), "settings")
+assert.equal(settings.panelView("null"), "settings")
+assert.equal(settings.panelView('{"view":"main"}'), "main")
+assert.equal(settings.panelView('{"view":"history"}'), "history")
+
 const original = {sync: {intervalSec: 3}, filter: {mode: "whitelist", patterns: ["a"]}, history: {enabled: false}}
 const before = settings.snapshot({refreshIntervalSec: 3, filterEnabled: true, historyEnabled: false, id: "io.github.infinifar.omaclipsync"})
 const changed = settings.changed(before, settings.snapshot({refreshIntervalSec: 60, filterEnabled: true, historyEnabled: false}))

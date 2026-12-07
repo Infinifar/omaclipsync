@@ -26,7 +26,7 @@ pub trait Transport: Send + Sync {
     /// Wait for metadata changes, returning `None` when the long poll expires.
     /// Enforce and document a finite timeout for the entire request, including
     /// reading its response. The built-in client uses 30 seconds for the HTTP
-    /// poll, plus up to 40 seconds for discovery/control and one HTTP fallback.
+    /// poll after a bounded sequence of discovery and control requests.
     /// Worker shutdown cannot interrupt this call and join waits for it to return.
     ///
     /// # Errors
@@ -34,6 +34,20 @@ pub trait Transport: Send + Sync {
     fn changes(&self, session: &Persisted) -> Result<Option<RemoteState>, Error>;
     fn content(&self, session: &Persisted, message: &Message) -> Result<String, Error>;
     fn send(&self, session: &Persisted, outbox: &Outbox) -> Result<u64, Error>;
+    /// Send only if the local generation still permits the body to be transmitted.
+    /// Transports that wait to acquire authority should check after that wait.
+    fn send_if_current(
+        &self,
+        session: &Persisted,
+        outbox: &Outbox,
+        still_current: &dyn Fn() -> bool,
+    ) -> Result<Option<u64>, Error> {
+        if still_current() {
+            self.send(session, outbox).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
     fn cancel(&self, session: &Persisted, outbox: &Outbox) -> Result<Option<u64>, Error>;
     fn acknowledge(&self, session: &Persisted, ack: &Ack) -> Result<(), Error>;
 }
@@ -67,6 +81,14 @@ impl Transport for Client {
     }
     fn send(&self, s: &Persisted, o: &Outbox) -> Result<u64, Error> {
         Client::send(self, s, o)
+    }
+    fn send_if_current(
+        &self,
+        s: &Persisted,
+        o: &Outbox,
+        still_current: &dyn Fn() -> bool,
+    ) -> Result<Option<u64>, Error> {
+        Client::send_if_current(self, s, o, still_current)
     }
     fn cancel(&self, s: &Persisted, o: &Outbox) -> Result<Option<u64>, Error> {
         Client::cancel(self, s, o)

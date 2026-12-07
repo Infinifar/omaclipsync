@@ -94,6 +94,7 @@ impl Worker {
                             }
                         }
                     }
+                    Err(Error::SessionSuperseded) => continue,
                     Err(error)
                         if matches!(
                             error,
@@ -142,6 +143,13 @@ impl Worker {
         }
     }
 
+    /// Whether the polling thread has exited, including after terminal rejection.
+    pub fn is_finished(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_none_or(|thread| thread.0.is_finished())
+    }
+
     pub fn update(&self, state: &Persisted) {
         if let Ok(mut value) = self.state.lock() {
             let observed = if value.state.epoch == state.state.epoch
@@ -165,8 +173,8 @@ impl Worker {
     /// Request shutdown and wait until the polling thread has exited.
     ///
     /// This blocks until an in-flight [`Transport::changes`] call returns, so
-    /// call it away from the UI thread. The built-in client bounds that request
-    /// to 30 seconds; custom transports must also enforce a finite timeout.
+    /// call it away from the UI thread. The built-in HTTP poll has a 30-second
+    /// timeout after control reconciliation. Custom transports must also bound waits.
     /// Dropping the worker requests shutdown without waiting.
     ///
     /// # Errors
